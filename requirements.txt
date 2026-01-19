@@ -1,0 +1,5 @@
+scipy
+pandas
+numpy
+kafka-python
+lightfm-next
