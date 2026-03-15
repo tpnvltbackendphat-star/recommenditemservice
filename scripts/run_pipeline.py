@@ -12,6 +12,7 @@ from app.data.loader import DataLoader
 from app.data.preprocess import Preprocessor
 from app.models.trainer import TrainerService
 from app.config import Config
+from sklearn.metrics.pairwise import cosine_similarity
 
 
 def make_coo_safe(mat):
@@ -75,7 +76,6 @@ def run():
 
     safe_features = make_csr_safe(raw_features)
 
-    # 3. HUẤN LUYỆN MODEL
     print("\n>>> Đang huấn luyện LightFM Model (Logistic) với Negative Samples...")
     Config.MODEL_PARAMS["loss"] = "logistic"
 
@@ -106,7 +106,7 @@ def run():
             continue
 
         u_idx = prep.user_to_idx[user_uuid]
-        top_indices = trainer.recommend(u_idx, top_n=10, item_features=safe_features)
+        top_indices = trainer.recommend(u_idx, top_n=12, item_features=safe_features)
         product_uuids = [str(prep.idx_to_item[i]) for i in top_indices]
 
         pipe.set(f"{Config.REDIS_KEY_RECOMMEND}{user_uuid}", json.dumps(product_uuids))
@@ -117,6 +117,33 @@ def run():
             pipe = r_client.pipeline()
 
     pipe.execute()
+    print("\n>>> Đang tính toán SẢN PHẨM TƯƠNG TỰ (Item-to-Item) và đẩy lên Redis...")
+    model = trainer.wrapper.get_internal_model()
+    # Lấy Vector đặc trưng của toàn bộ sản phẩm
+    _, item_representations = model.get_item_representations(features=safe_features)
+
+    # Tính ma trận độ tương đồng giữa tất cả sản phẩm với nhau (Cosine Similarity)
+    # Sản phẩm càng giống nhau (cùng category, brand, hoặc hay được mua cùng nhau) điểm càng gần 1
+    similarity_matrix = cosine_similarity(item_representations)
+
+    pipe = r_client.pipeline()
+    count_item = 0
+    num_items = similarity_matrix.shape[0]
+
+    for item_idx in range(num_items):
+        item_scores = similarity_matrix[item_idx]
+        similar_indices = np.argsort(item_scores)[::-1][1:13]
+        current_sku = str(prep.idx_to_item[item_idx])
+        similar_skus = [str(prep.idx_to_item[idx]) for idx in similar_indices]
+        pipe.set(f"item:similar:{current_sku}", json.dumps(similar_skus))
+
+        count_item += 1
+        if count_item % 500 == 0:
+            pipe.execute()
+            pipe = r_client.pipeline()
+
+    pipe.execute()
+    print(">>> Đã tạo xong danh sách Sản phẩm tương tự!")
     print("\n✅ HOÀN TẤT! HÃY KIỂM TRA LẠI KẾT QUẢ ĐỂ THẤY SỰ KHÁC BIỆT.")
 
 if __name__ == "__main__":

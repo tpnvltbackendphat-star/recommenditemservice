@@ -30,5 +30,5 @@ if __name__ == "__main__":
     job()
 
     while True:
-        time.sleep(3660)
+        time.sleep(3602)
         job()
