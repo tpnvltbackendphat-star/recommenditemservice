@@ -1,0 +1,123 @@
+import sys
+import os
+import json
+import redis
+import random
+import numpy as np
+from scipy import sparse
+
+sys.path.append(os.getcwd())
+
+from app.data.loader import DataLoader
+from app.data.preprocess import Preprocessor
+from app.models.trainer import TrainerService
+from app.config import Config
+
+
+def make_coo_safe(mat):
+    mat = mat.tocoo()
+    return sparse.coo_matrix(
+        (mat.data.astype(np.float32), (mat.row.astype(np.int32), mat.col.astype(np.int32))),
+        shape=mat.shape
+    )
+
+
+def make_csr_safe(mat):
+    mat = mat.tocsr()
+    return sparse.csr_matrix(
+        (mat.data.astype(np.float32), mat.indices.astype(np.int32), mat.indptr.astype(np.int32)),
+        shape=mat.shape
+    )
+
+def inject_negative_samples(coo_mat, num_items, num_negatives=3):
+    coo_mat = coo_mat.tocoo()
+
+    rows = list(coo_mat.row)
+    cols = list(coo_mat.col)
+    data = list(coo_mat.data)
+
+    user_interacted = {}
+    for u, i in zip(rows, cols):
+        if u not in user_interacted:
+            user_interacted[u] = set()
+        user_interacted[u].add(i)
+
+    for u, items in user_interacted.items():
+        for _ in range(num_negatives * len(items)):
+            neg_item = random.randint(0, num_items - 1)
+            if neg_item not in items:
+                rows.append(u)
+                cols.append(neg_item)
+                data.append(-1.0) #
+
+    new_coo = sparse.coo_matrix((data, (rows, cols)), shape=coo_mat.shape)
+    return make_coo_safe(new_coo)
+
+def run():
+    print("\n" + "=" * 60)
+    print(" BẮT ĐẦU PIPELINE CÁ NHÂN HÓA (NEGATIVE SAMPLING TỐI THƯỢNG) ")
+    print("=" * 60)
+
+    r_client = redis.Redis(host=Config.REDIS_HOST, port=Config.REDIS_PORT, password=Config.REDIS_PASS,
+                           decode_responses=True)
+
+    dl = DataLoader()
+    interactions_df, product_meta_df = dl.load_data(use_cache=True)
+
+    prep = Preprocessor()
+    prep.fit_mappings(interactions_df, product_meta_df)
+
+    raw_interactions = prep.create_interaction_matrix(interactions_df)
+    raw_features = prep.build_item_features(product_meta_df)
+
+    num_total_items = raw_interactions.shape[1]
+    personalized_interactions = inject_negative_samples(raw_interactions, num_total_items)
+
+    safe_features = make_csr_safe(raw_features)
+
+    # 3. HUẤN LUYỆN MODEL
+    print("\n>>> Đang huấn luyện LightFM Model (Logistic) với Negative Samples...")
+    Config.MODEL_PARAMS["loss"] = "logistic"
+
+    trainer = TrainerService(model_params=Config.MODEL_PARAMS)
+    trainer.initial_train(personalized_interactions, item_features=safe_features, epochs=30, num_threads=1)
+
+    print("\n>>> Đang đẩy Thông tin Sản phẩm vào Redis...")
+    pipe = r_client.pipeline()
+    product_meta_df = product_meta_df.fillna("")
+
+    for _, row in product_meta_df.iterrows():
+        item_id = str(row['item_id'])
+        product_info = {
+            "name": row.get('name', 'Unknown'),
+            "category": row.get('catName', ''),
+            "brand": row.get('brand', '')
+        }
+        pipe.set(f"{Config.REDIS_KEY_PRODUCT}{item_id}", json.dumps(product_info))
+    pipe.execute()
+
+    print("\n>>> Đang tạo và lưu Gợi ý cho Users vào Redis...")
+    unique_users = interactions_df['user_id'].unique()
+    pipe = r_client.pipeline()
+    count = 0
+
+    for user_uuid in unique_users:
+        if user_uuid not in prep.user_to_idx:
+            continue
+
+        u_idx = prep.user_to_idx[user_uuid]
+        top_indices = trainer.recommend(u_idx, top_n=10, item_features=safe_features)
+        product_uuids = [str(prep.idx_to_item[i]) for i in top_indices]
+
+        pipe.set(f"{Config.REDIS_KEY_RECOMMEND}{user_uuid}", json.dumps(product_uuids))
+
+        count += 1
+        if count % 1000 == 0:
+            pipe.execute()
+            pipe = r_client.pipeline()
+
+    pipe.execute()
+    print("\n✅ HOÀN TẤT! HÃY KIỂM TRA LẠI KẾT QUẢ ĐỂ THẤY SỰ KHÁC BIỆT.")
+
+if __name__ == "__main__":
+    run()

@@ -1,4 +1,3 @@
-# app/utils/helpers.py
 def pretty(msg):
     print("\n" + "="*40)
     print(msg)

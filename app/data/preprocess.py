@@ -1,65 +1,78 @@
-# app/data/preprocess.py
 import numpy as np
 from scipy import sparse
 
 class Preprocessor:
-    """
-    Convert DataFrame-style interactions to sparse interaction matrix with consistent mappings.
-    Also supports building mappings when using external data.
-    """
-
     def __init__(self):
-        # maps: original id -> internal index
         self.user_to_idx = {}
         self.idx_to_user = {}
         self.item_to_idx = {}
         self.idx_to_item = {}
+        self.feature_to_idx = {}
 
-    def fit_from_dataframe(self, df, user_col="user_id", item_col="item_id", rating_col="rating"):
-        """
-        df: pandas dataframe with columns user_id,item_id,rating
-        Builds mappings and returns csr_matrix
-        """
-        users = df[user_col].astype("category")
-        items = df[item_col].astype("category")
-
-        user_codes = users.cat.codes.values
-        item_codes = items.cat.codes.values
-        ratings = df[rating_col].astype(float).values
-
-        # build index maps
-        categories_user = list(users.cat.categories)
-        categories_item = list(items.cat.categories)
-        self.user_to_idx = {u: i for i, u in enumerate(categories_user)}
+    def fit_mappings(self, interactions_df, product_meta_df):
+        users = interactions_df['user_id'].unique()
+        self.user_to_idx = {u: i for i, u in enumerate(users)}
         self.idx_to_user = {i: u for u, i in self.user_to_idx.items()}
-        self.item_to_idx = {it: i for i, it in enumerate(categories_item)}
+
+        items_inter = interactions_df['item_id'].unique()
+        items_mongo = product_meta_df['item_id'].unique()
+        all_items = np.unique(np.concatenate([items_inter, items_mongo]))
+
+        self.item_to_idx = {it: i for i, it in enumerate(all_items)}
         self.idx_to_item = {i: it for it, i in self.item_to_idx.items()}
 
-        num_users = len(categories_user)
-        num_items = len(categories_item)
+        feature_set = set()
+        for _, row in product_meta_df.iterrows():
+            if row.get('catName'): feature_set.add(f"cat:{row['catName']}")
+            if row.get('subCat'): feature_set.add(f"sub:{row['subCat']}")
+            if row.get('brand'): feature_set.add(f"brand:{row['brand']}")
 
-        mat = sparse.coo_matrix((ratings, (user_codes, item_codes)), shape=(num_users, num_items)).tocsr()
-        return mat
+        self.feature_to_idx = {f: i for i, f in enumerate(feature_set)}
 
-    def transform_from_pairs(self, pairs):
-        """
-        pairs: list of dicts with keys user_id,item_id,rating (rating optional)
-        Use existing mappings (must be fitted) to create a sparse matrix for new interactions.
-        Unknown users/items are ignored (you may extend to add new mapping handling).
-        """
+    def create_interaction_matrix(self, df):
+        rows = df['user_id'].map(self.user_to_idx).fillna(-1).astype(np.int32)
+        cols = df['item_id'].map(self.item_to_idx).fillna(-1).astype(np.int32)
+        data = df['rating'].values.astype(np.float32)
+
+        mask = (rows >= 0) & (cols >= 0)
+        rows, cols, data = rows[mask], cols[mask], data[mask]
+
+        shape = (len(self.user_to_idx), len(self.item_to_idx))
+
+        return sparse.coo_matrix((data, (rows, cols)), shape=shape).tocsr()
+
+    def build_item_features(self, product_meta_df):
+        n_items = len(self.item_to_idx)
+        n_features = len(self.feature_to_idx)
+
+        identity_mat = sparse.identity(n_items, dtype=np.float32, format="coo")
+
         rows = []
         cols = []
-        vals = []
-        for p in pairs:
-            u = p.get("user_id")
-            it = p.get("item_id")
-            r = p.get("rating", 1.0)
-            if u in self.user_to_idx and it in self.item_to_idx:
-                rows.append(self.user_to_idx[u])
-                cols.append(self.item_to_idx[it])
-                vals.append(r)
-        if len(rows) == 0:
-            # empty sparse
-            return sparse.csr_matrix((len(self.user_to_idx), len(self.item_to_idx)))
-        mat = sparse.coo_matrix((vals, (rows, cols)), shape=(len(self.user_to_idx), len(self.item_to_idx))).tocsr()
-        return mat
+        data = []
+
+        for _, row in product_meta_df.iterrows():
+            item_id = str(row['item_id'])
+            if item_id not in self.item_to_idx:
+                continue
+
+            idx_item = self.item_to_idx[item_id]
+
+            feats = []
+            if row.get('catName'): feats.append(f"cat:{row['catName']}")
+            if row.get('subCat'): feats.append(f"sub:{row['subCat']}")
+            if row.get('brand'): feats.append(f"brand:{row['brand']}")
+
+            for f in feats:
+                if f in self.feature_to_idx:
+                    rows.append(idx_item)
+                    cols.append(self.feature_to_idx[f])
+                    data.append(1.0)
+
+        meta_mat = sparse.coo_matrix(
+            (np.array(data, dtype=np.float32),
+             (np.array(rows, dtype=np.int32), np.array(cols, dtype=np.int32))),
+            shape=(n_items, n_features)
+        )
+
+        return sparse.hstack([identity_mat, meta_mat], format="csr")

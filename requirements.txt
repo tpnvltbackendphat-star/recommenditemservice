@@ -1,5 +1,10 @@
-scipy
+redis
 pandas
-numpy
-kafka-python
+numpy==1.26.4
+scipy==1.12.0
 lightfm-next
+SQLAlchemy
+psycopg2-binary
+pymongo
+dnspython
+pika
