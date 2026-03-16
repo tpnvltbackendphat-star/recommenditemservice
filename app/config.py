@@ -27,13 +27,13 @@ class Config:
     _encoded_pg_pass = urllib.parse.quote_plus(DB_PASS)
     SQLALCHEMY_DATABASE_URI = f"postgresql+psycopg2://{DB_USER}:{_encoded_pg_pass}@{DB_HOST}:{DB_PORT}/{DB_NAME}"
 
-    MONGO_USER = "nghia_hotsting_web"
-    MONGO_PASS = "ecommerce2562025"
-    MONGO_CLUSTER = "ecommerceapp.mnm6z0o.mongodb.net"
+    MONGO_USER = "NTP55"
+    MONGO_PASS = "Ntphat2003"
+    MONGO_CLUSTER = "172.17.0.1:27017"
     MONGO_DB_NAME = "ecommerceApp"
 
-    _encoded_mongo_pass = urllib.parse.quote_plus(MONGO_PASS)
-    MONGO_URI = f"mongodb+srv://{MONGO_USER}:{_encoded_mongo_pass}@{MONGO_CLUSTER}/{MONGO_DB_NAME}?retryWrites=true&w=majority&appName=ecommerceApp"
+    # _encoded_mongo_pass = urllib.parse.quote_plus(MONGO_PASS)
+    MONGO_URI = f"mongodb+srv://{MONGO_USER}:{MONGO_PASS}@{MONGO_CLUSTER}/{MONGO_DB_NAME}?authSource=ecommerceApp"
 
     WEIGHT_VIEW = 1.0
     WEIGHT_CART = 5.0

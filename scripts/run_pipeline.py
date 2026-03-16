@@ -63,7 +63,7 @@ def run():
                            decode_responses=True)
 
     dl = DataLoader()
-    interactions_df, product_meta_df = dl.load_data(use_cache=True)
+    interactions_df, product_meta_df = dl.load_data(use_cache=False)
 
     prep = Preprocessor()
     prep.fit_mappings(interactions_df, product_meta_df)

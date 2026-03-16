@@ -1,3 +1,4 @@
+# scripts/run_scheduler.py
 import time
 import traceback
 import sys
@@ -5,7 +6,6 @@ import os
 from datetime import datetime
 
 sys.path.append(os.getcwd())
-
 from scripts.run_pipeline import run as run_recommender_pipeline
 
 
@@ -14,7 +14,7 @@ def job():
     try:
         run_recommender_pipeline()
         print(
-            f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] ✅ PIPELINE CHẠY THÀNH CÔNG! Chờ 30 phút cho lần tiếp theo...",
+            f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] ✅ PIPELINE CHẠY THÀNH CÔNG! Chờ 25 phút cho lần tiếp theo...",
             flush=True)
     except Exception as e:
         print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] ❌ LỖI KHI CHẠY PIPELINE: {e}", flush=True)
@@ -30,5 +30,5 @@ if __name__ == "__main__":
     job()
 
     while True:
-        time.sleep(3602)
+        time.sleep(1800)
         job()
