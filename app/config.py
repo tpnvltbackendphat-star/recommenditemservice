@@ -33,7 +33,7 @@ class Config:
     MONGO_DB_NAME = "ecommerceApp"
 
     # _encoded_mongo_pass = urllib.parse.quote_plus(MONGO_PASS)
-    MONGO_URI = f"mongodb+srv://{MONGO_USER}:{MONGO_PASS}@{MONGO_CLUSTER}/{MONGO_DB_NAME}?authSource=ecommerceApp"
+    MONGO_URI = f"mongodb://{MONGO_USER}:{MONGO_PASS}@{MONGO_CLUSTER}/{MONGO_DB_NAME}?authSource=ecommerceApp"
 
     WEIGHT_VIEW = 1.0
     WEIGHT_CART = 5.0
