@@ -30,29 +30,29 @@ def make_csr_safe(mat):
         shape=mat.shape
     )
 
-def inject_negative_samples(coo_mat, num_items, num_negatives=3):
-    coo_mat = coo_mat.tocoo()
-
-    rows = list(coo_mat.row)
-    cols = list(coo_mat.col)
-    data = list(coo_mat.data)
-
-    user_interacted = {}
-    for u, i in zip(rows, cols):
-        if u not in user_interacted:
-            user_interacted[u] = set()
-        user_interacted[u].add(i)
-
-    for u, items in user_interacted.items():
-        for _ in range(num_negatives * len(items)):
-            neg_item = random.randint(0, num_items - 1)
-            if neg_item not in items:
-                rows.append(u)
-                cols.append(neg_item)
-                data.append(-1.0) #
-
-    new_coo = sparse.coo_matrix((data, (rows, cols)), shape=coo_mat.shape)
-    return make_coo_safe(new_coo)
+# def inject_negative_samples(coo_mat, num_items, num_negatives=3):
+#     coo_mat = coo_mat.tocoo()
+#
+#     rows = list(coo_mat.row)
+#     cols = list(coo_mat.col)
+#     data = list(coo_mat.data)
+#
+#     user_interacted = {}
+#     for u, i in zip(rows, cols):
+#         if u not in user_interacted:
+#             user_interacted[u] = set()
+#         user_interacted[u].add(i)
+#
+#     for u, items in user_interacted.items():
+#         for _ in range(num_negatives * len(items)):
+#             neg_item = random.randint(0, num_items - 1)
+#             if neg_item not in items:
+#                 rows.append(u)
+#                 cols.append(neg_item)
+#                 data.append(-1.0) #
+#
+#     new_coo = sparse.coo_matrix((data, (rows, cols)), shape=coo_mat.shape)
+#     return make_coo_safe(new_coo)
 
 def run():
     print("\n" + "=" * 60)
@@ -71,16 +71,22 @@ def run():
     raw_interactions = prep.create_interaction_matrix(interactions_df)
     raw_features = prep.build_item_features(product_meta_df)
 
-    num_total_items = raw_interactions.shape[1]
-    personalized_interactions = inject_negative_samples(raw_interactions, num_total_items)
-
+    # Ép kiểu an toàn (Luôn luôn cần thiết để dữ liệu chuẩn)
+    safe_interactions = make_coo_safe(raw_interactions)
     safe_features = make_csr_safe(raw_features)
 
-    print("\n>>> Đang huấn luyện LightFM Model (Logistic) với Negative Samples...")
-    Config.MODEL_PARAMS["loss"] = "logistic"
+    # 3. HUẤN LUYỆN MODEL VỚI BPR TỐC ĐỘ CAO (4 LUỒNG)
+    print(f"\n>>> Đang huấn luyện LightFM Model ({Config.MODEL_PARAMS['loss']}) với {Config.NUM_THREADS} luồng...")
 
     trainer = TrainerService(model_params=Config.MODEL_PARAMS)
-    trainer.initial_train(personalized_interactions, item_features=safe_features, epochs=30, num_threads=1)
+
+    # Đưa thẳng safe_interactions vào, KHÔNG CẦN BƠM ĐIỂM ÂM NỮA!
+    trainer.initial_train(
+        safe_interactions,
+        item_features=safe_features,
+        epochs=Config.TRAIN_EPOCHS,
+        num_threads=Config.NUM_THREADS
+    )
 
     print("\n>>> Đang đẩy Thông tin Sản phẩm vào Redis...")
     pipe = r_client.pipeline()
@@ -144,6 +150,21 @@ def run():
 
     pipe.execute()
     print(">>> Đã tạo xong danh sách Sản phẩm tương tự!")
+    print("\n>>> Đang tính toán Bảng Xếp Hạng Sản Phẩm Phổ Biến...")
+
+    # Gom nhóm theo Mã SP, tính tổng điểm (View=1, Cart=5) của toàn bộ user
+    popular_df = interactions_df.groupby('item_id')['rating'].sum().reset_index()
+
+    # Sắp xếp điểm từ cao xuống thấp và lấy Top 20 món HOT nhất
+    top_popular = popular_df.sort_values(by='rating', ascending=False).head(20)
+
+    # Lấy ra danh sách các mã SKU
+    popular_skus = top_popular['item_id'].astype(str).tolist()
+
+    # Lưu lên Redis với Key dùng chung cho toàn hệ thống
+    r_client.set("global:popular", json.dumps(popular_skus))
+
+    print(f">>> Đã đẩy Top {len(popular_skus)} sản phẩm Bán Chạy nhất lên Redis!")
     print("\n✅ HOÀN TẤT! HÃY KIỂM TRA LẠI KẾT QUẢ ĐỂ THẤY SỰ KHÁC BIỆT.")
 
 if __name__ == "__main__":
