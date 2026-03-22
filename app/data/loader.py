@@ -42,7 +42,7 @@ class DataLoader:
 
         print(">>> Truy vấn Product Metadata từ MongoDB...")
         products_collection = self.mongo_db['products']
-        projection = {"_id": 0, "brand1": 1, "catName": 1, "subCat": 1, "brand": 1, "name": 1}
+        projection = {"_id": 0, "brand1": 1, "catId": 1, "catName": 1, "subCat": 1, "brand": 1, "name": 1}
 
         products_list = list(products_collection.find({}, projection))
         if not products_list:

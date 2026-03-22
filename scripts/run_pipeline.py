@@ -150,21 +150,30 @@ def run():
 
     pipe.execute()
     print(">>> Đã tạo xong danh sách Sản phẩm tương tự!")
-    print("\n>>> Đang tính toán Bảng Xếp Hạng Sản Phẩm Phổ Biến...")
+    print("\n>>> Đang tính toán Bảng Xếp Hạng Sản Phẩm theo từng Danh mục...")
 
-    # Gom nhóm theo Mã SP, tính tổng điểm (View=1, Cart=5) của toàn bộ user
-    popular_df = interactions_df.groupby('item_id')['rating'].sum().reset_index()
+    # 1. Gộp bảng Tương tác và bảng Thông tin SP để lấy catId
+    merged_df = interactions_df.merge(product_meta_df[['item_id', 'catId']], on='item_id', how='left')
 
-    # Sắp xếp điểm từ cao xuống thấp và lấy Top 20 món HOT nhất
-    top_popular = popular_df.sort_values(by='rating', ascending=False).head(20)
+    # 2. Tính tổng điểm cho từng sản phẩm
+    popular_df = merged_df.groupby(['catId', 'item_id'])['rating'].sum().reset_index()
 
-    # Lấy ra danh sách các mã SKU
-    popular_skus = top_popular['item_id'].astype(str).tolist()
+    # 3. Sắp xếp điểm từ cao xuống thấp và Lấy Top 12 cho MỖI catId
+    top_per_cat = popular_df.sort_values(by=['catId', 'rating'], ascending=[True, False])
+    top_per_cat = top_per_cat.groupby('catId').head(12)
 
-    # Lưu lên Redis với Key dùng chung cho toàn hệ thống
-    r_client.set("global:popular", json.dumps(popular_skus))
+    # 4. Đẩy lên Redis (Tạo nhiều Key, mỗi Key là 1 Danh mục)
+    pipe = r_client.pipeline()
+    count_cats = 0
 
-    print(f">>> Đã đẩy Top {len(popular_skus)} sản phẩm Bán Chạy nhất lên Redis!")
+    for cat_id, group in top_per_cat.groupby('catId'):
+        if popular_df.notna(cat_id) and str(cat_id).strip() != "":
+            sku_list = group['item_id'].astype(str).tolist()
+            pipe.set(f"category:popular:{cat_id}", json.dumps(sku_list))
+            count_cats += 1
+
+    pipe.execute()
+    print(f">>> Đã đẩy Bảng xếp hạng cho {count_cats} Danh mục lên Redis!")
     print("\n✅ HOÀN TẤT! HÃY KIỂM TRA LẠI KẾT QUẢ ĐỂ THẤY SỰ KHÁC BIỆT.")
 
 if __name__ == "__main__":
