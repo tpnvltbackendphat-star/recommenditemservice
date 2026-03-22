@@ -4,6 +4,7 @@ import json
 import redis
 import random
 import numpy as np
+import pandas as pd
 from scipy import sparse
 
 sys.path.append(os.getcwd())
@@ -167,7 +168,7 @@ def run():
     count_cats = 0
 
     for cat_id, group in top_per_cat.groupby('catId'):
-        if popular_df.notna(cat_id) and str(cat_id).strip() != "":
+        if pd.notna(cat_id) and str(cat_id).strip() != "":
             sku_list = group['item_id'].astype(str).tolist()
             pipe.set(f"category:popular:{cat_id}", json.dumps(sku_list))
             count_cats += 1
