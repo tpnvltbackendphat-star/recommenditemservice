@@ -1,4 +1,3 @@
-# app/consumers/click_consumer.py
 from app.config import Config
 import pandas as pd
 import json
@@ -32,7 +31,6 @@ class ClickConsumer:
                 group_id="recommender-group"
             )
         else:
-            # mock: if test_pairs provided, use it once; otherwise we will generate nothing
             self._buffer = []
             if self.test_pairs:
                 self._buffer = list(self.test_pairs)
@@ -52,7 +50,6 @@ class ClickConsumer:
                     break
             return events
         else:
-            # mock: pop up to batch_size events from buffer
             if not self._buffer:
                 return []
             batch = self._buffer[:self.batch_size]
